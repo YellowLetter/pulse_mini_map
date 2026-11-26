@@ -2,7 +2,7 @@
   "Prefab": "entity/pulse_projector.prefab",
   "Title": "Pulse Projector",
   "Description": "Projects a 3D point map of nearby surfaces above your palm. Left-click to scan, hold right-click to orbit, and hold middle mouse to pan.",
-  "Category": "Weapon",
+  "Category": "Weapon/Utility",
   "IncludeCode": true,
   "__references": [],
   "__version": 0
