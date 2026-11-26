@@ -161,6 +161,18 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 		angles = default;
 	}
 
+	protected override void CreateViewModel()
+	{
+		base.CreateViewModel();
+
+		var renderer = ViewModel?.GetComponent<BaseWeaponModel>()?.Renderer;
+		if ( !renderer.IsValid() )
+			return;
+
+		// Use Sandbox's installed hand model without declaring it as an add-on asset dependency.
+		renderer.Model = Model.Load( "weapons/shared/first_person/v_first_person_arms_human.vmdl" );
+	}
+
 	protected override void PlaceViewModel( CameraComponent camera, in CameraView view )
 	{
 		base.PlaceViewModel( camera, view );
@@ -175,7 +187,8 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 		}
 
 		var renderer = ViewModel?.GetComponent<BaseWeaponModel>()?.Renderer;
-		if ( !renderer.IsValid() || !renderer.Enabled || !renderer.SceneModel.IsValid() )
+		if ( !renderer.IsValid() || !renderer.Enabled || !renderer.SceneModel.IsValid()
+			|| renderer.Model is not { IsError: false } model || !model.Bones.HasBone( PulseHandPose.HandBone ) )
 		{
 			_commands?.Reset();
 			return;

@@ -31,7 +31,6 @@
             "__type": "Sandbox.SkinnedModelRenderer",
             "__guid": "d39dbc3f-ce01-4c74-8a46-7955ff0ee549",
             "__enabled": true,
-            "Model": "weapons/shared/first_person/v_first_person_arms_human.vmdl",
             "BodyGroups": 21,
             "RenderOptions": {
               "GameLayer": false,
