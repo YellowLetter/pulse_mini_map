@@ -1,0 +1,65 @@
+{
+  "RootObject": {
+    "__guid": "62d8e62e-d6b7-40f4-a2ef-c97aedf00813",
+    "__version": 2,
+    "Name": "Pulse Projector",
+    "Enabled": true,
+    "NetworkMode": 1,
+    "NetworkOrphaned": 1,
+    "NetworkTransmit": true,
+    "OwnerTransfer": 1,
+    "Components": [
+      {
+        "__type": "PulseMiniMap.PulseProjector",
+        "__guid": "2ee3df98-6f2d-43e4-ac6d-5958021aef21",
+        "__enabled": true,
+        "DisplayName": "Pulse Projector",
+        "UsesAmmo": false,
+        "HoldType": "None",
+        "DroppedGameObject": {
+          "_type": "gameobject",
+          "go": "ecabdcfa-3523-4064-b8a0-fbe22a9a3a4a"
+        },
+        "ViewModelPrefab": {
+          "_type": "gameobject",
+          "prefab": "weapons/pulse_projector/pulse_projector_view.prefab"
+        }
+      },
+      {
+        "__type": "Sandbox.BoxCollider",
+        "__guid": "a16a7906-6047-4b78-8752-8776a6530213",
+        "__enabled": true,
+        "Scale": "16,8,7"
+      },
+      {
+        "__type": "Sandbox.Rigidbody",
+        "__guid": "69c8fd56-805f-49c0-89bd-4decdf513970",
+        "__enabled": true
+      }
+    ],
+    "Children": [
+      {
+        "__guid": "ecabdcfa-3523-4064-b8a0-fbe22a9a3a4a",
+        "__version": 2,
+        "Name": "Dropped model",
+        "Scale": "0.32,0.16,0.14",
+        "Enabled": true,
+        "NetworkMode": 2,
+        "Components": [
+          {
+            "__type": "Sandbox.ModelRenderer",
+            "__guid": "b571a0ac-e48c-411a-b57d-8b0e17143e7c",
+            "__enabled": true,
+            "Model": "models/dev/box.vmdl",
+            "Tint": "0.21,0.47,0.56,1"
+          }
+        ],
+        "Children": []
+      }
+    ]
+  },
+  "ResourceVersion": 2,
+  "ShowInMenu": false,
+  "__references": [],
+  "__version": 2
+}

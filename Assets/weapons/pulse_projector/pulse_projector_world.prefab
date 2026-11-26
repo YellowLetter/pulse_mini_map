@@ -1,0 +1,35 @@
+{
+  "RootObject": {
+    "__guid": "605b8d18-f668-433c-9f1d-fcf2b5e05444",
+    "__version": 2,
+    "Name": "Pulse Projector World Model",
+    "Enabled": true,
+    "NetworkMode": 2,
+    "Components": [],
+    "Children": [
+      {
+        "__guid": "8597f972-cc05-480f-8991-5e71319d5522",
+        "__version": 2,
+        "Name": "Projector body",
+        "Position": "5,0,1",
+        "Scale": "0.32,0.16,0.14",
+        "Enabled": true,
+        "NetworkMode": 2,
+        "Components": [
+          {
+            "__type": "Sandbox.ModelRenderer",
+            "__guid": "a7f94f5b-2a30-4e59-b362-04c77fbf1183",
+            "__enabled": true,
+            "Model": "models/dev/box.vmdl",
+            "Tint": "0.21,0.47,0.56,1"
+          }
+        ],
+        "Children": []
+      }
+    ]
+  },
+  "ResourceVersion": 2,
+  "ShowInMenu": false,
+  "__references": [],
+  "__version": 2
+}

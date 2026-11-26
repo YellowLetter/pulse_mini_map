@@ -1,0 +1,17 @@
+@using Sandbox
+@using Sandbox.UI
+@inherits UtilityPage
+@namespace PulseMiniMap
+@attribute [Icon( "radar" )]
+@attribute [Title( "Pulse Mini-Map" )]
+@attribute [Group( "#spawnmenu.utility.group.utilities" )]
+@attribute [Order( 4 )]
+
+<root class="page">
+	<UISheet Target="@Settings" PropertyFilter="@UISheet.PropertiesAndButtons" />
+</root>
+
+@code
+{
+	private readonly PulseScanSettings Settings = new();
+}

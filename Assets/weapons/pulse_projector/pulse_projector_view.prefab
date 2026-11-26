@@ -1,0 +1,52 @@
+{
+  "RootObject": {
+    "__guid": "ecebc115-a65c-436d-aea9-aa164d9d9d6c",
+    "__version": 2,
+    "Name": "Pulse Projector Hand",
+    "Enabled": true,
+    "NetworkMode": 0,
+    "Components": [
+      {
+        "__type": "ViewModel",
+        "__guid": "ac8d47dd-c38f-4dcd-b028-2d00d1b93b9b",
+        "__enabled": true,
+        "EjectBrass": null,
+        "Renderer": {
+          "_type": "component",
+          "component_id": "d39dbc3f-ce01-4c74-8a46-7955ff0ee549",
+          "go": "f9941d04-2877-4702-b99f-634bd4411165",
+          "component_type": "SkinnedModelRenderer"
+        }
+      }
+    ],
+    "Children": [
+      {
+        "__guid": "f9941d04-2877-4702-b99f-634bd4411165",
+        "__version": 2,
+        "Name": "Arms",
+        "Enabled": true,
+        "NetworkMode": 2,
+        "Components": [
+          {
+            "__type": "Sandbox.SkinnedModelRenderer",
+            "__guid": "d39dbc3f-ce01-4c74-8a46-7955ff0ee549",
+            "__enabled": true,
+            "Model": "weapons/shared/first_person/v_first_person_arms_human.vmdl",
+            "BodyGroups": 21,
+            "RenderOptions": {
+              "GameLayer": false,
+              "OverlayLayer": true
+            },
+            "RenderType": "Off",
+            "UseAnimGraph": false
+          }
+        ],
+        "Children": []
+      }
+    ]
+  },
+  "ResourceVersion": 2,
+  "ShowInMenu": false,
+  "__references": [],
+  "__version": 2
+}

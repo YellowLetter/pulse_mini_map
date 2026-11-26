@@ -1,0 +1,22 @@
+{
+  "Title": "Pulse Mini-Map",
+  "Type": "addon",
+  "Org": "local",
+  "OrgTitle": null,
+  "Ident": "pulse_mini_map",
+  "Schema": 1,
+  "IncludeSourceFiles": false,
+  "Resources": null,
+  "PublishUsedAssetsOnly": false,
+  "PackageReferences": [],
+  "EditorReferences": null,
+  "Mounts": null,
+  "IsStandaloneOnly": false,
+  "AI": {
+    "EnableMcpCommunication": true
+  },
+  "Metadata": {
+    "StartupScene": "scenes/testing_scene.scene",
+    "ParentPackage": "facepunch.sandbox"
+  }
+}
