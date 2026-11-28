@@ -6,40 +6,38 @@ using Sandbox.UI;
 public static class PulsePreferences
 {
 	private const string Path = "pulse-mini-map-settings.json";
-	private static readonly Dictionary<string, float> Values = new Dictionary<string, float>();
+	// Breen requires static fields in static classes to be readonly.
+	private static readonly Dictionary<string, float>[] SavedValues = new Dictionary<string, float>[1];
 
-	private static void Load()
+	private static Dictionary<string, float> Load()
 	{
-		if ( Values.Count != 0 )
-			return;
+		var values = SavedValues[0];
+		if ( values is not null )
+			return values;
 
-		Values["loaded"] = 1f;
-		if ( !FileSystem.Data.FileExists( Path ) )
-			return;
+		if ( FileSystem.Data.FileExists( Path ) )
+			values = FileSystem.Data.ReadJson<Dictionary<string, float>>( Path );
 
-		var saved = FileSystem.Data.ReadJson<Dictionary<string, float>>( Path );
-		if ( saved is not null )
-		{
-			foreach ( var pair in saved )
-				Values[pair.Key] = pair.Value;
-		}
+		values ??= new Dictionary<string, float>();
+		SavedValues[0] = values;
+		return values;
 	}
 
 	public static float Read( string key, float fallback )
 	{
-		Load();
-		if ( !Values.ContainsKey( key ) )
+		var values = Load();
+		if ( !values.ContainsKey( key ) )
 			return fallback;
 
-		float value = Values[key];
+		float value = values[key];
 		return float.IsFinite( value ) ? value : fallback;
 	}
 
 	public static void Write( string key, float value )
 	{
-		Load();
-		Values[key] = value;
-		FileSystem.Data.WriteJson( Path, Values );
+		var values = Load();
+		values[key] = value;
+		FileSystem.Data.WriteJson( Path, values );
 	}
 
 	public static Color ReadColor( string key, Color fallback )
@@ -49,11 +47,11 @@ public static class PulsePreferences
 
 	public static void WriteColor( string key, Color color )
 	{
-		Load();
-		Values[key + ".r"] = color.r;
-		Values[key + ".g"] = color.g;
-		Values[key + ".b"] = color.b;
-		FileSystem.Data.WriteJson( Path, Values );
+		var values = Load();
+		values[key + ".r"] = color.r;
+		values[key + ".g"] = color.g;
+		values[key + ".b"] = color.b;
+		FileSystem.Data.WriteJson( Path, values );
 	}
 
 	public static float GetDistance( float fallback ) => Math.Clamp( Read( "distance", fallback ), 128f, 1536f );
