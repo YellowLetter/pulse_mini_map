@@ -10,7 +10,7 @@
     "OwnerTransfer": 1,
     "Components": [
       {
-        "__type": "PulseMiniMap.PulseProjector",
+        "__type": "PulseWorkshopProjector",
         "__guid": "2ee3df98-6f2d-43e4-ac6d-5958021aef21",
         "__enabled": true,
         "DisplayName": "Pulse Projector",

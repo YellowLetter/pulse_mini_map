@@ -1,15 +1,13 @@
 using Sandbox;
 
-namespace PulseMiniMap;
-
-internal sealed class PulseHandPose
+internal sealed class PulseWorkshopHandPose
 {
 	public const string HandBone = "hand_R";
 
 	private readonly Transform[] _bones;
-	public Transform Palm { get; }
+	public Transform Palm { get; private set; }
 
-	public PulseHandPose( Model model )
+	public PulseWorkshopHandPose( Model model )
 	{
 		var shoulder = model.Bones.GetBone( "arm_upper_R" );
 		var elbow = model.Bones.GetBone( "arm_lower_R" );

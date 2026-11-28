@@ -2,9 +2,7 @@ using System;
 using System.Collections.Generic;
 using Sandbox;
 
-namespace PulseMiniMap;
-
-internal sealed class ReachableAreaScan
+internal sealed class PulseReachableAreaScan
 {
 	private const int MaxTracesPerFrame = 96;
 	private const int MaxStepsPerFrame = MaxTracesPerFrame * 4;
@@ -12,23 +10,25 @@ internal sealed class ReachableAreaScan
 	private const float HitCellSize = 4f;
 	private const float MinimumDotSpacing = 24f;
 
-	private static readonly Vector3[] Directions =
-	[
+	private static readonly Vector3[] Directions = new Vector3[]
+	{
 		Vector3.Forward, Vector3.Backward,
 		Vector3.Left, Vector3.Right,
 		Vector3.Up, Vector3.Down,
 		Vector3.Forward + Vector3.Left, Vector3.Forward + Vector3.Right,
 		Vector3.Backward + Vector3.Left, Vector3.Backward + Vector3.Right
-	];
+	};
 
 	private const int AxisDirectionCount = 6;
 
-	private readonly Queue<Vector3> _frontier = new();
+	private readonly List<Vector3> _frontier = new List<Vector3>();
 	private readonly HashSet<Vector3> _reached = new();
 	private readonly HashSet<GameObject> _hitObjects = new();
 	private readonly HashSet<GameObject> _detectedObjects = new();
-	private readonly HashSet<(Vector3 Cell, int Axis)> _axisEdges = new();
-	private readonly Queue<(Vector3 Start, Vector3 End)> _surfaceSamples = new();
+	private readonly HashSet<Vector4> _axisEdges = new HashSet<Vector4>();
+	private readonly List<PulseSurfaceSample> _surfaceSamples = new List<PulseSurfaceSample>();
+	private int _frontierHead;
+	private int _sampleHead;
 	private readonly HashSet<Vector3> _pointCells = new();
 	private readonly List<Vector3> _points = new();
 	private Dictionary<Vector3, Vector3> _displayCells;
@@ -41,7 +41,7 @@ internal sealed class ReachableAreaScan
 	public Vector3 Origin => _origin;
 	public IReadOnlyList<Vector3> Points => _points;
 	public bool HasStarted { get; private set; }
-	public bool IsScanning => _frontier.Count > 0 || _surfaceSamples.Count > 0;
+	public bool IsScanning => _frontierHead < _frontier.Count || _sampleHead < _surfaceSamples.Count;
 
 	public void Start( Vector3 origin, float range, float spacing )
 	{
@@ -51,13 +51,15 @@ internal sealed class ReachableAreaScan
 		_rangeSquared = range * range;
 		_spacing = spacing;
 		_reached.Add( Vector3.Zero );
-		_frontier.Enqueue( Vector3.Zero );
+		_frontier.Add( Vector3.Zero );
 		HasStarted = true;
 	}
 
 	public void Clear()
 	{
 		_frontier.Clear();
+		_frontierHead = 0;
+		_sampleHead = 0;
 		_reached.Clear();
 		_hitObjects.Clear();
 		_detectedObjects.Clear();
@@ -116,19 +118,30 @@ internal sealed class ReachableAreaScan
 		for ( var step = 0; step < MaxStepsPerFrame && traces < MaxTracesPerFrame && IsScanning; step++ )
 		{
 			// Keep exploring while filling in the surfaces that have already been found.
-			var sampleSurface = _surfaceSamples.Count > 0 && (_frontier.Count == 0 || step % 4 == 3);
+			var sampleSurface = _sampleHead < _surfaceSamples.Count && (_frontierHead == _frontier.Count || step % 4 == 3);
 			if ( sampleSurface ? TraceSurface( trace ) : AdvanceProbe( travelTrace ) )
 				traces++;
+		}
+
+		if ( _frontierHead >= 1024 )
+		{
+			_frontier.RemoveRange( 0, _frontierHead );
+			_frontierHead = 0;
+		}
+		if ( _sampleHead >= 1024 )
+		{
+			_surfaceSamples.RemoveRange( 0, _sampleHead );
+			_sampleHead = 0;
 		}
 	}
 
 	private bool AdvanceProbe( SceneTrace trace )
 	{
-		var cell = _frontier.Peek();
+		var cell = _frontier[_frontierHead];
 		var directionIndex = _nextDirection++;
 		if ( _nextDirection == Directions.Length )
 		{
-			_frontier.Dequeue();
+			_frontierHead++;
 			_nextDirection = 0;
 		}
 
@@ -141,7 +154,8 @@ internal sealed class ReachableAreaScan
 		if ( isAxis )
 		{
 			// The same shared axis edge is reachable from either end. Trace it once.
-			var edge = (directionIndex % 2 == 0 ? cell : adjacent, directionIndex / 2);
+			var edgeCell = directionIndex % 2 == 0 ? cell : adjacent;
+			var edge = new Vector4( edgeCell.x, edgeCell.y, edgeCell.z, directionIndex / 2 );
 			if ( !_axisEdges.Add( edge ) )
 				return false;
 		}
@@ -167,7 +181,7 @@ internal sealed class ReachableAreaScan
 		}
 		else if ( canReachCell && _reached.Add( adjacent ) )
 		{
-			_frontier.Enqueue( adjacent );
+			_frontier.Add( adjacent );
 		}
 
 		return true;
@@ -186,14 +200,14 @@ internal sealed class ReachableAreaScan
 					continue;
 
 				var offset = (right * x + up * y) * (_spacing / 3f);
-				_surfaceSamples.Enqueue( (start, target + offset) );
+				_surfaceSamples.Add( new PulseSurfaceSample( start, target + offset ) );
 			}
 		}
 	}
 
 	private bool TraceSurface( SceneTrace trace )
 	{
-		var sample = _surfaceSamples.Dequeue();
+		var sample = _surfaceSamples[_sampleHead++];
 		var end = LimitToRange( sample.Start, sample.End );
 		if ( (end - sample.Start).LengthSquared < 0.01f )
 			return false;
@@ -236,7 +250,7 @@ internal sealed class ReachableAreaScan
 
 	private void AddDisplayPoint( Vector3 point )
 	{
-		_displayCells ??= new();
+		_displayCells ??= new Dictionary<Vector3, Vector3>();
 		var cell = new Vector3(
 			MathF.Floor( point.x / MinimumDotSpacing ),
 			MathF.Floor( point.y / MinimumDotSpacing ),
@@ -250,8 +264,8 @@ internal sealed class ReachableAreaScan
 		for ( var x = -1; x <= 1; x++ )
 		{
 			var adjacent = cell + new Vector3( x, y, z );
-			if ( _displayCells.TryGetValue( adjacent, out var neighbor )
-				&& (neighbor - point).LengthSquared < MinimumDotSpacing * MinimumDotSpacing )
+			if ( _displayCells.ContainsKey( adjacent )
+				&& (_displayCells[adjacent] - point).LengthSquared < MinimumDotSpacing * MinimumDotSpacing )
 				return;
 		}
 
@@ -269,5 +283,17 @@ internal sealed class ReachableAreaScan
 		var discriminant = along * along + delta.LengthSquared * (_rangeSquared - start.LengthSquared);
 		var fraction = (-along + MathF.Sqrt( MathF.Max( 0f, discriminant ) )) / delta.LengthSquared;
 		return start + delta * Math.Clamp( fraction, 0f, 1f );
+	}
+}
+
+internal sealed class PulseSurfaceSample
+{
+	public Vector3 Start;
+	public Vector3 End;
+
+	public PulseSurfaceSample( Vector3 start, Vector3 end )
+	{
+		Start = start;
+		End = end;
 	}
 }

@@ -4,13 +4,9 @@ using Sandbox;
 using Sandbox.Npcs;
 using Sandbox.Rendering;
 
-namespace PulseMiniMap;
-
 [Title( "Pulse Projector" )]
-public sealed partial class PulseProjector : BaseSandboxWeapon
+public sealed class PulseWorkshopProjector : BaseSandboxWeapon
 {
-	private const int DrawBatchSize = 4096;
-	private const string ProjectionShader = "shaders/pulse_projection.shader";
 	private const float ProjectionRadius = 9f;
 	private const float DotRadius = 0.07f;
 	private const float MarkerRadius = 0.25f;
@@ -20,37 +16,43 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 	private const float MinProbeSpacing = 32f;
 	private const float MaxProbeSpacing = 96f;
 
-	[Property, Group( "Scan" ), Range( PulseScanSettings.MinDistance, PulseScanSettings.MaxDistance )]
+	[Property, Group( "Scan" ), Range( 128f, 1536f )]
 	[Description( "Default scan radius in world units until the player sets a distance in the spawn menu." )]
-	public float ScanRange { get; set; } = PulseScanSettings.DefaultDistance;
+	public float ScanRange { get; set; } = 1024f;
 
-	[Property, Group( "Scan" ), Range( MinProbeSpacing, MaxProbeSpacing )]
+	[Property, Group( "Scan" ), Range( 32f, 96f )]
 	[Description( "Distance between probes. Smaller values can find tighter openings and take longer to scan." )]
 	public float ProbeSpacing { get; set; } = 64f;
 
-	private ReachableAreaScan _scan;
-	private Transform[] _instances;
+	private PulseReachableAreaScan _scan;
 	[Sync] private Rotation MapOrbit { get; set; } = Rotation.Identity;
 	[Sync] private Vector2 MapPan { get; set; }
 	private CameraComponent _camera;
 	private CommandList _commands;
 	private Stage _projectionStage;
-	private static Model _dotModel;
-	private static ProjectionColors _worldColors;
-	private static ProjectionColors _overlayColors;
+	private Model _dotModel;
+	private Material _dotMaterial;
+	private PlayerController _lookController;
+	private bool _previousLookControls;
+	private readonly PulseDotBatch _surface = new PulseDotBatch( true );
+	private readonly PulseDotBatch _origin = new PulseDotBatch();
+	private readonly PulseDotBatch _actors = new PulseDotBatch();
+	private readonly PulseDotBatch _props = new PulseDotBatch();
 	private readonly HashSet<GameObject> _entities = new();
 	private RealTimeSince _timeSinceEntityRefresh;
-	private PulseHandPose _handPose;
+	private PulseWorkshopHandPose _handPose;
 	private SceneModel _posedViewModel;
 
-	public PulseProjector()
+	private Player WeaponPlayer => GetComponentInParent<Player>( true );
+
+	public PulseWorkshopProjector()
 	{
 		UsesAmmo = false;
 	}
 
 	protected override void OnControl()
 	{
-		var player = Owner;
+		var player = WeaponPlayer;
 		if ( !player.IsValid() || !player.IsLocalPlayer || player.Health <= 0 )
 			return;
 
@@ -58,15 +60,16 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 			BeginScan( player );
 
 		AdvanceScan( player );
+		UpdateMapInput( player );
 	}
 
 	protected override void OnUpdate()
 	{
 		base.OnUpdate();
-		if ( !IsProxy || _scan?.HasStarted != true )
+		if ( !IsProxy || _scan is null || !_scan.HasStarted )
 			return;
 
-		var holder = Owner;
+		var holder = WeaponPlayer;
 		if ( !IsActive || !holder.IsValid() || holder.Health <= 0 )
 		{
 			ClearScan();
@@ -76,7 +79,7 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 		var camera = Scene.Camera;
 		var viewer = Player.FindLocalPlayer();
 		if ( !camera.IsValid() || !viewer.IsValid() || viewer.Health <= 0
-			|| !PulseScanSettings.ShouldShowSharedScans
+			|| !PulsePreferences.ShowShared()
 			|| viewer.WorldPosition.DistanceSquared( holder.WorldPosition ) > SharedScanDistance * SharedScanDistance )
 		{
 			DetachCamera();
@@ -89,7 +92,7 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 
 	private void AdvanceScan( Player player )
 	{
-		if ( _scan?.IsScanning == true )
+		if ( _scan is not null && _scan.IsScanning )
 		{
 			var trace = Scene.Trace.IgnoreGameObjectHierarchy( player.GameObject )
 				.IgnoreGameObjectHierarchy( GameObject );
@@ -106,7 +109,7 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 	private void BeginScan( Player player )
 	{
 		var origin = player.EyeTransform.Position;
-		var range = PulseScanSettings.GetDistance( ScanRange );
+		var range = PulsePreferences.GetDistance( ScanRange );
 		var spacing = Math.Clamp( float.IsFinite( ProbeSpacing ) ? ProbeSpacing : 64f, MinProbeSpacing, MaxProbeSpacing );
 		MapOrbit = Rotation.Identity;
 		MapPan = Vector2.Zero;
@@ -119,46 +122,57 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 	[Rpc.Broadcast( NetFlags.OwnerOnly )]
 	private void ShareScan( Vector3 origin, float range, float spacing )
 	{
-		var holder = Owner;
+		var holder = WeaponPlayer;
 		if ( !IsProxy || !IsActive || !holder.IsValid() || holder.Health <= 0
 			|| !float.IsFinite( origin.x ) || !float.IsFinite( origin.y ) || !float.IsFinite( origin.z )
 			|| !float.IsFinite( range ) || !float.IsFinite( spacing ) )
 			return;
 
-		StartScan( origin, Math.Clamp( range, PulseScanSettings.MinDistance, PulseScanSettings.MaxDistance ),
+		StartScan( origin, Math.Clamp( range, 128f, 1536f ),
 			Math.Clamp( spacing, MinProbeSpacing, MaxProbeSpacing ) );
 	}
 
 	private void StartScan( Vector3 origin, float range, float spacing )
 	{
-		_scan ??= new ReachableAreaScan();
+		_scan ??= new PulseReachableAreaScan();
 		_scan.Start( origin, range, spacing );
 		_entities.Clear();
+		_surface.Clear();
 		_timeSinceEntityRefresh = EntityRefreshInterval;
 	}
 
-	public override void OnCameraMove( Player player, ref Angles angles )
+	private void UpdateMapInput( Player player )
 	{
-		base.OnCameraMove( player, ref angles );
-		if ( _scan?.HasStarted != true || !player.IsLocalPlayer || Input.MouseCursorVisible )
+		var controller = player.Controller;
+		bool active = _scan is not null && _scan.HasStarted && controller.IsValid() && !Input.MouseCursorVisible;
+		bool pan = active && Input.Keyboard.Down( "mouse3" );
+		if ( !active || (!pan && !Input.Down( "attack2" )) )
+		{
+			RestoreLookControls();
 			return;
+		}
 
-		var pan = Input.Keyboard.Down( "mouse3" );
-		if ( !pan && !Input.Down( "attack2" ) )
-			return;
+		if ( !_lookController.IsValid() || _lookController != controller )
+		{
+			RestoreLookControls();
+			_lookController = controller;
+			_previousLookControls = controller.UseLookControls;
+			controller.UseLookControls = false;
+		}
 
 		var mouse = Input.MouseDelta;
 		if ( pan )
-		{
 			MapPan = new Vector2( Math.Clamp( MapPan.x + mouse.x * 0.025f, -8f, 8f ),
 				Math.Clamp( MapPan.y - mouse.y * 0.025f, -5f, 5f ) );
-		}
 		else
-		{
 			MapOrbit = Rotation.FromYaw( -mouse.x * 0.3f ) * Rotation.FromPitch( mouse.y * 0.3f ) * MapOrbit;
-		}
+	}
 
-		angles = default;
+	private void RestoreLookControls()
+	{
+		if ( _lookController.IsValid() )
+			_lookController.UseLookControls = _previousLookControls;
+		_lookController = null;
 	}
 
 	protected override void CreateViewModel()
@@ -173,42 +187,46 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 		renderer.Model = Model.Load( "weapons/shared/first_person/v_first_person_arms_human.vmdl" );
 	}
 
-	protected override void PlaceViewModel( CameraComponent camera, in CameraView view )
+	protected override void OnPreRender()
 	{
-		base.PlaceViewModel( camera, view );
-		var player = Owner;
-		if ( !player.IsValid() || !player.IsLocalPlayer || player.Health <= 0 )
+		var player = WeaponPlayer;
+		var camera = Scene.Camera;
+		if ( !IsActive || !player.IsValid() || !player.IsLocalPlayer || player.Health <= 0 || !camera.IsValid() )
 			return;
 
+		var rotation = camera.WorldRotation;
 		if ( player.Controller.ThirdPerson )
 		{
-			DrawWorldProjection( player, camera, view.Rotation );
+			DrawWorldProjection( player, camera, rotation );
 			return;
 		}
 
 		var renderer = ViewModel?.GetComponent<BaseWeaponModel>()?.Renderer;
 		if ( !renderer.IsValid() || !renderer.Enabled || !renderer.SceneModel.IsValid()
-			|| renderer.Model is not { IsError: false } model || !model.Bones.HasBone( PulseHandPose.HandBone ) )
+			|| renderer.Model is not { IsError: false } model || !model.Bones.HasBone( "hand_R" ) )
 		{
 			_commands?.Reset();
 			return;
 		}
 
-		if ( _posedViewModel != renderer.SceneModel )
+		if ( !_posedViewModel.IsValid() || _posedViewModel != renderer.SceneModel )
 		{
-			_handPose = new PulseHandPose( renderer.Model );
+			_handPose = new PulseWorkshopHandPose( renderer.Model );
 			_handPose.Apply( renderer.SceneModel );
 			_posedViewModel = renderer.SceneModel;
 		}
 
-		DrawProjection( player, camera, view.Rotation, renderer.WorldTransform.ToWorld( _handPose.Palm ), Stage.AfterViewmodel );
+		DrawProjection( player, camera, rotation, renderer.WorldTransform.ToWorld( _handPose.Palm ), Stage.AfterViewmodel );
 	}
 
 	private void DrawWorldProjection( Player holder, CameraComponent camera, Rotation view )
 	{
 		var body = HolderRenderer;
-		if ( body.IsValid() && body.TryGetBoneTransform( PulseHandPose.HandBone, out var wrist ) )
-			DrawProjection( holder, camera, view, wrist.ToWorld( PulseHandPose.GetPalmOffset( body.Model ) ), Stage.AfterTransparent );
+		if ( body.IsValid() && body.SceneModel.IsValid() && body.Model.IsValid() && body.Model.Bones.HasBone( "hand_R" ) )
+		{
+			var wrist = body.SceneModel.GetBoneWorldTransform( body.Model.Bones.GetBone( "hand_R" ).Index );
+			DrawProjection( holder, camera, view, wrist.ToWorld( PulseWorkshopHandPose.GetPalmOffset( body.Model ) ), Stage.AfterTransparent );
+		}
 		else
 			DetachCamera();
 	}
@@ -216,26 +234,27 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 	protected override void UpdateBodyAnimations( SkinnedModelRenderer body )
 	{
 		base.UpdateBodyAnimations( body );
-		var player = Owner;
+		var player = WeaponPlayer;
 		if ( !player.IsValid() || player.Health <= 0 || player.IsSeated )
 			return;
 
 		var eye = player.EyeTransform;
 		var facing = Rotation.FromYaw( eye.Rotation.Yaw() );
 		var wrist = new Transform( eye.Position + facing * new Vector3( 18f, -10f, -13f ),
-			facing * Rotation.FromYaw( 15f ) * PulseHandPose.GetPalmOffset( body.Model ).Rotation.Inverse );
+			facing * Rotation.FromYaw( 15f ) * PulseWorkshopHandPose.GetPalmOffset( body.Model ).Rotation.Inverse );
 		body.Animation.Parameters.TrySet( $"ik.{RightHandIk}", body.WorldTransform.ToLocal( wrist ) );
 		body.Animation.Parameters.TrySet( $"ik.{RightHandIk}.enabled", true );
 	}
 
 	private void DrawProjection( Player player, CameraComponent camera, Rotation view, Transform palm, Stage stage )
 	{
-		if ( _scan?.HasStarted != true )
+		if ( _scan is null || !_scan.HasStarted )
 			return;
 
 		_commands ??= new CommandList( "Pulse Projector" );
-		_instances ??= new Transform[DrawBatchSize];
-		if ( _camera != camera || _projectionStage != stage )
+		_dotMaterial ??= Material.Create( "pulse_projection", "shaders/pulse_projection.shader" );
+		_dotModel ??= CreateDotModel( _dotMaterial );
+		if ( !_camera.IsValid() || _camera != camera || _projectionStage != stage )
 		{
 			DetachCamera();
 			_camera = camera;
@@ -247,31 +266,25 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 		var center = palm.Position + palm.Rotation.Up * 7f + view.Right * MapPan.x + view.Up * MapPan.y;
 		var heading = Rotation.FromYaw( -player.EyeTransform.Rotation.Yaw() );
 		var mapRotation = view * Rotation.FromPitch( -35f ) * MapOrbit * heading;
-		var points = _scan.Points;
-		var colors = stage == Stage.AfterViewmodel
-			? GetProjectionColors( ref _overlayColors, overlay: true )
-			: GetProjectionColors( ref _worldColors, overlay: false );
 		var scale = ProjectionRadius / _scan.Range;
-		var visible = 0;
-		for ( var i = 0; i < points.Count; i++ )
-		{
-			_instances[visible++] = new Transform(
-				center + mapRotation * (points[i] * scale),
-				mapRotation, Vector3.One * DotRadius );
-			if ( visible == DrawBatchSize )
-			{
-				_commands.DrawModelInstanced( colors.Surface.Model, _instances.AsSpan( 0, visible ), colors.Surface.Attributes );
-				visible = 0;
-			}
-		}
+		bool overlay = stage == Stage.AfterViewmodel;
+		var points = _scan.Points;
+		for ( int i = _surface.Count; i < points.Count; i++ )
+			_surface.Add( points[i], DotRadius );
 
-		if ( visible > 0 )
-			_commands.DrawModelInstanced( colors.Surface.Model, _instances.AsSpan( 0, visible ), colors.Surface.Attributes );
+		_props.Clear();
+		_actors.Clear();
+		_origin.Clear();
+		_origin.Add( Vector3.Zero, MarkerRadius * 1.3f );
+		foreach ( var marker in GetEntityMarkers() )
+			AddMarker( _props, marker );
+		foreach ( var marker in GetActorMarkers( player ) )
+			AddMarker( _actors, marker );
 
-		DrawMarkers( GetEntityMarkers(), center, mapRotation, scale, colors.Entity );
-		DrawMarkers( GetActorMarkers( player ), center, mapRotation, scale, colors.Actor );
-		_instances[0] = new Transform( center, mapRotation, Vector3.One * (MarkerRadius * 1.3f) );
-		_commands.DrawModelInstanced( colors.Origin.Model, _instances.AsSpan( 0, 1 ), colors.Origin.Attributes );
+		_surface.Draw( _commands, _dotModel, _dotMaterial, center, mapRotation, scale, PulsePreferences.SurfaceColor(), 2.5f, overlay );
+		_props.Draw( _commands, _dotModel, _dotMaterial, center, mapRotation, scale, PulsePreferences.EntityColor(), 1.4f, overlay );
+		_actors.Draw( _commands, _dotModel, _dotMaterial, center, mapRotation, scale, PulsePreferences.ActorColor(), 1.4f, overlay );
+		_origin.Draw( _commands, _dotModel, _dotMaterial, center, mapRotation, scale, PulsePreferences.OriginColor(), 1.8f, overlay );
 	}
 
 	private void DiscoverMarkers( Player player, SceneTrace trace )
@@ -279,11 +292,11 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 		_timeSinceEntityRefresh = 0;
 		RefreshEntities();
 
-		foreach ( var (target, position) in GetEntityMarkers() )
-			_scan.Detect( trace, target, position );
+		foreach ( var marker in GetEntityMarkers() )
+			_scan.Detect( trace, marker.Target, marker.Position );
 
-		foreach ( var (target, position) in GetActorMarkers( player ) )
-			_scan.Detect( trace, target, position );
+		foreach ( var marker in GetActorMarkers( player ) )
+			_scan.Detect( trace, marker.Target, marker.Position );
 	}
 
 	private void RefreshEntities()
@@ -311,117 +324,53 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 			|| go.GetComponentInChildren<BaseNpc>() is not null );
 	}
 
-	private IEnumerable<(GameObject Target, Vector3 Position)> GetEntityMarkers()
+	private List<PulseProjectionMarker> GetEntityMarkers()
 	{
+		var markers = new List<PulseProjectionMarker>();
 		foreach ( var entity in _entities )
 		{
 			if ( entity.IsValid() && entity.Active )
-				yield return (entity, entity.WorldPosition);
+				markers.Add( new PulseProjectionMarker( entity, entity.WorldPosition ) );
 		}
+		return markers;
 	}
 
-	private IEnumerable<(GameObject Target, Vector3 Position)> GetActorMarkers( Player owner )
+	private List<PulseProjectionMarker> GetActorMarkers( Player owner )
 	{
+		var markers = new List<PulseProjectionMarker>();
 		foreach ( var player in Scene.GetAllComponents<Player>() )
 		{
 			if ( player != owner && player.Health > 0 )
-				yield return (player.GameObject, player.EyeTransform.Position);
+				markers.Add( new PulseProjectionMarker( player.GameObject, player.EyeTransform.Position ) );
 		}
-
 		foreach ( var npc in Scene.GetAllComponents<BaseNpc>() )
 		{
 			if ( npc.Health > 0 )
-				yield return (npc.GameObject, npc.EyePosition);
+				markers.Add( new PulseProjectionMarker( npc.GameObject, npc.EyePosition ) );
 		}
+		return markers;
 	}
 
-	private void DrawMarkers( IEnumerable<(GameObject Target, Vector3 Position)> markers, Vector3 center, Rotation rotation, float scale, ProjectionDots dots )
+	private void AddMarker( PulseDotBatch batch, PulseProjectionMarker marker )
 	{
-		var count = 0;
-		var rangeSquared = _scan.Range * _scan.Range;
-		foreach ( var (target, position) in markers )
-		{
-			var offset = position - _scan.Origin;
-			if ( !_scan.HasDetected( target ) || offset.LengthSquared > rangeSquared )
-				continue;
-
-			_instances[count++] = new Transform( center + rotation * (offset * scale), rotation, Vector3.One * MarkerRadius );
-			if ( count == DrawBatchSize )
-			{
-				_commands.DrawModelInstanced( dots.Model, _instances.AsSpan( 0, count ), dots.Attributes );
-				count = 0;
-			}
-		}
-
-		if ( count > 0 )
-			_commands.DrawModelInstanced( dots.Model, _instances.AsSpan( 0, count ), dots.Attributes );
+		var offset = marker.Position - _scan.Origin;
+		if ( _scan.HasDetected( marker.Target ) && offset.LengthSquared <= _scan.Range * _scan.Range )
+			batch.Add( offset, MarkerRadius );
 	}
 
-	private static ProjectionColors GetProjectionColors( ref ProjectionColors cached, bool overlay )
+	private Model CreateDotModel( Material material )
 	{
-		var palette = PulseScanSettings.Colors;
-		if ( cached?.Palette == palette )
-			return cached;
-
-		// Editor-local clients may receive the addon's code without its compiled shader.
-		if ( !FileSystem.Mounted.FileExists( ProjectionShader + "_c" ) )
-			return cached = new ProjectionColors( palette,
-				CreateFallbackDots( palette.Surface ),
-				CreateFallbackDots( palette.Origin ),
-				CreateFallbackDots( palette.Actor ),
-				CreateFallbackDots( palette.Entity ) );
-
-		_dotModel ??= CreateDotModel( Material.Create( "pulse_projection", ProjectionShader ) );
-		return cached = new ProjectionColors( palette,
-			CreateTintedDots( _dotModel, palette.Surface, 2.5f, overlay ),
-			CreateTintedDots( _dotModel, palette.Origin, 1.8f, overlay ),
-			CreateTintedDots( _dotModel, palette.Actor, 1.4f, overlay ),
-			CreateTintedDots( _dotModel, palette.Entity, 1.4f, overlay ) );
-	}
-
-	private static ProjectionDots CreateFallbackDots( Color color ) =>
-		new( CreateDotModel( Material.Load( "materials/tools/vertex_color_solid.vmat" ), color.ToColor32( srgb: false ) ), null );
-
-	private static ProjectionDots CreateTintedDots( Model model, Color color, float intensity, bool overlay )
-	{
-		var attributes = new RenderAttributes();
-		attributes.Set( "PulseColor", new Vector4( ToLinear( color.r ) * intensity,
-			ToLinear( color.g ) * intensity, ToLinear( color.b ) * intensity, 1f ) );
-		attributes.SetCombo( "D_NO_ZTEST", overlay ? 1 : 0 );
-		return new ProjectionDots( model, attributes );
-	}
-
-	private static float ToLinear( float channel ) =>
-		channel <= 0.04045f ? channel / 12.92f : MathF.Pow( (channel + 0.055f) / 1.055f, 2.4f );
-
-	private readonly record struct ProjectionDots( Model Model, RenderAttributes Attributes );
-	private sealed record ProjectionColors( PulseScanSettings.Palette Palette, ProjectionDots Surface,
-		ProjectionDots Origin, ProjectionDots Actor, ProjectionDots Entity );
-
-	private static Model CreateDotModel( Material material, Color32? vertexColor = null )
-	{
-		var vertices = new Vertex[]
-		{
-			new( Vector3.Up ), new( Vector3.Down ),
-			new( Vector3.Forward ), new( Vector3.Left ),
-			new( Vector3.Backward ), new( Vector3.Right )
-		};
-		if ( vertexColor is { } color )
-		{
-			for ( var i = 0; i < vertices.Length; i++ )
-				vertices[i].Color = color;
-		}
-		int[] indices =
-		[
-			0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 2,
-			1, 3, 2, 1, 4, 3, 1, 5, 4, 1, 2, 5
-		];
-		var mesh = new Mesh( material )
-		{
-			Bounds = new BBox( -Vector3.One, Vector3.One )
-		};
-		mesh.CreateVertexBuffer<Vertex>( vertices.Length, vertices.AsSpan() );
-		mesh.CreateIndexBuffer( indices.Length, indices.AsSpan() );
+		var vertices = new List<Vertex>();
+		vertices.Add( new Vertex( Vector3.Up ) );
+		vertices.Add( new Vertex( Vector3.Down ) );
+		vertices.Add( new Vertex( Vector3.Forward ) );
+		vertices.Add( new Vertex( Vector3.Left ) );
+		vertices.Add( new Vertex( Vector3.Backward ) );
+		vertices.Add( new Vertex( Vector3.Right ) );
+		var indices = new List<int> { 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 2, 1, 3, 2, 1, 4, 3, 1, 5, 4, 1, 2, 5 };
+		var mesh = new Mesh( material ) { Bounds = new BBox( -Vector3.One, Vector3.One ) };
+		mesh.CreateVertexBuffer<Vertex>( vertices.Count, vertices );
+		mesh.CreateIndexBuffer( indices.Count, indices );
 		return Model.Builder.AddMesh( mesh ).Create();
 	}
 
@@ -455,6 +404,8 @@ public sealed partial class PulseProjector : BaseSandboxWeapon
 
 	private void ClearScan()
 	{
+		RestoreLookControls();
+		_surface.Clear();
 		_handPose = null;
 		_posedViewModel = null;
 		_scan?.Clear();
